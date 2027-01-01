@@ -21,6 +21,12 @@ public sealed class TextureReadAccess : IDisposable
         public required OnReadComplete OnSuccess;
         public required Texture2D CpuAccessTexture;
 
+        /// <summary>Mapped pixel data. Only valid while <see cref="OnSuccess"/> runs.</summary>
+        public IntPtr DataPointer { get; internal set; }
+
+        /// <summary>Bytes per mapped row, which can include padding. Only valid while <see cref="OnSuccess"/> runs.</summary>
+        public int RowPitch { get; internal set; }
+
         internal bool IsReady => RequestIndex == TextureReadAccess._swapCounter - (CpuAccessTextureCount - 2);
         internal bool IsObsolete => RequestIndex < TextureReadAccess._swapCounter - (CpuAccessTextureCount - 2);
     }
@@ -53,10 +59,14 @@ public sealed class TextureReadAccess : IDisposable
 
         try
         {
+            completedRequest.DataPointer = dataBox.DataPointer;
+            completedRequest.RowPitch = dataBox.RowPitch;
             completedRequest.OnSuccess(completedRequest);
         }
         finally
         {
+            completedRequest.DataPointer = IntPtr.Zero;
+            completedRequest.RowPitch = 0;
             context.UnmapSubresource(completedRequest.CpuAccessTexture, 0);
             _readRequests.RemoveAt(0);
         }
@@ -79,7 +89,8 @@ public sealed class TextureReadAccess : IDisposable
         // Copy the original texture to a readable image
         var immediateContext = ResourceManager.Device.ImmediateContext;
         var cpuAccessTexture = _imagesWithCpuAccess[_swapCounter % CpuAccessTextureCount];
-        immediateContext.CopyResource(originalTexture, cpuAccessTexture);
+        // Only the top mip level: render targets can have mip maps, the staging texture has none.
+        immediateContext.CopySubresourceRegion(originalTexture, 0, null, cpuAccessTexture, 0);
         //immediateContext.UnmapSubresource(cpuAccessTexture, 0);
 
         _readRequests.Add(new ReadRequestItem

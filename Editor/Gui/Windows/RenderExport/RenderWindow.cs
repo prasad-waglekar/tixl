@@ -597,14 +597,14 @@ internal sealed class RenderWindow : Window
     {
         var s = RenderSettings.Current;
         var modified = FormInputs.AddSegmentedButtonWithLabel(ref s.RenderMode, "Render Mode",
-                                                             "Render one video file, or a numbered sequence of image files (PNG/JPG).");
+                                                             "Render one video file, or a numbered sequence of image files (PNG/JPG/EXR).");
         FormInputs.AddVerticalSpace();
 
         if (s.RenderMode == RenderSettings.RenderModes.Video)
             modified |= DrawVideoFormatSettings();
         else
             modified |= FormInputs.AddEnumDropdown(ref s.FileFormat, "Format",
-                                                   "Image file type. PNG is lossless (larger); JPG is much smaller (no alpha).",
+                                                   "Image file type. PNG is lossless (larger); JPG is much smaller (no alpha). EXR keeps HDR values and needs a float texture.",
                                                    RenderSettings.Defaults.FileFormat);
 
         return modified;

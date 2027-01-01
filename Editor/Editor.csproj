@@ -77,6 +77,7 @@
         <PackageReference Include="StbImageWriteSharp" Version="1.16.7" />
         <PackageReference Include="System.Management" Version="10.0.10" />
         <PackageReference Include="System.Runtime.Serialization.Formatters" Version="10.0.10" />
+        <PackageReference Include="TinyEXR.NET" Version="1.1.0" />
     </ItemGroup>
     <!-- ===============================//======================================= -->
 
@@ -232,8 +233,7 @@
             <ShipPackage>false</ShipPackage>
             <ShipPackage Condition="'$(PackageDistribution)' == 'Bundled' and $([System.String]::Copy(';$(PackagePlatforms);').Contains(';$(TixlBuildPlatform);'))">true</ShipPackage>
         </PropertyGroup>
-        <Error Condition="Exists('$(SourceDir)/$(PackageName).csproj') and '$(PackageDistribution)' == ''"
-               Text="Operator package $(PackageName) declares no TixlDistribution (Bundled, Optional or DevOnly)." />
+        <Error Condition="Exists('$(SourceDir)/$(PackageName).csproj') and '$(PackageDistribution)' == ''" Text="Operator package $(PackageName) declares no TixlDistribution (Bundled, Optional or DevOnly)." />
         <Message Importance="high" Condition="'$(ShipPackage)' != 'true' and Exists('$(SourceDir)/$(PackageName).csproj')" Text="Skipping $(PackageName): $(PackageDistribution), platforms '$(PackagePlatforms)', building $(TixlBuildPlatform)" />
 
         <!-- Packages don't share one target framework (platform-neutral ones target net10.0), so read each
@@ -269,8 +269,7 @@
         <ItemGroup>
             <OperatorPackageProjects Include="../$(OperatorDirectoryName)/*/*.csproj" />
         </ItemGroup>
-        <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="CopyTixlOpProject"
-                 Properties="PackageName=%(OperatorPackageProjects.Filename);ParentFolder=$(OperatorDirectoryName);TixlBuildPlatform=$(TixlBuildPlatform)" />
+        <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="CopyTixlOpProject" Properties="PackageName=%(OperatorPackageProjects.Filename);ParentFolder=$(OperatorDirectoryName);TixlBuildPlatform=$(TixlBuildPlatform)" />
 
         <!-- special case for pixtur project being nested under Operators/user/ -->
         <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="CopyTixlOpProject" Properties="PackageName=pixtur;ParentFolder=$(OperatorDirectoryName)/user" />

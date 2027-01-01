@@ -5,6 +5,7 @@ using System.IO;
 using StbImageWriteSharp;
 using T3.Core.DataTypes;
 using T3.Core.Resource;
+using Format = T3.Graphics.Format;
 
 namespace T3.Editor.Gui.Windows.RenderExport;
 
@@ -14,17 +15,20 @@ internal static class ScreenshotWriter
     {
         Png,
         Jpg,
+        Exr,
     }
 
     private static TextureBgraReadAccess? _textureBgraReadAccess;
     internal static string? LastFilename { get; private set; }
 
-    //private static TextureBgraReadAccess? _textureBgraReadAccess;
+    // EXR needs the source pixels unchanged, so it bypasses the 8-bit BGRA conversion.
+    private static TextureReadAccess? _floatReadAccess;
     private static int _lastUpdateFrame = 0;
 
     internal static void ClearQueue()
     {
         _textureBgraReadAccess?.ClearQueue();
+        _floatReadAccess?.ClearQueue();
     }
 
     internal static void Update()
@@ -36,6 +40,7 @@ internal static class ScreenshotWriter
             return;
 
         _textureBgraReadAccess?.Update();
+        _floatReadAccess?.Update();
         _lastUpdateFrame = frame;
     }
 
@@ -52,6 +57,9 @@ internal static class ScreenshotWriter
     /// render residue that makes the PNG see-through in viewers.</param>
     internal static bool StartSavingToFile(T3.Core.DataTypes.Texture2D gpuTexture, string filepath, FileFormats format, Action<string?>? onComplete = null, bool logErrors=true, bool opaque = false)
     {
+        if (format == FileFormats.Exr)
+            return StartSavingExr(gpuTexture, filepath, onComplete, logErrors, opaque);
+
         _textureBgraReadAccess ??= new TextureBgraReadAccess();
         // Format and opacity travel with each request: several saves can be in flight at once.
         return _textureBgraReadAccess.InitiateConvertAndReadBack(gpuTexture, request => 
@@ -62,6 +70,99 @@ internal static class ScreenshotWriter
     }
     
     
+    private static bool StartSavingExr(T3.Core.DataTypes.Texture2D gpuTexture, string filepath, Action<string?>? onComplete,
+                                       bool logErrors, bool opaque)
+    {
+        if (gpuTexture == null! || gpuTexture.IsDisposed)
+            return false;
+
+        var textureFormat = gpuTexture.Description.Format;
+        if (textureFormat is not (Format.R16G16B16A16_Float or Format.R32G32B32A32_Float))
+        {
+            if (logErrors)
+                Log.Warning($"EXR export needs an R16G16B16A16_Float or R32G32B32A32_Float texture, but got {textureFormat}");
+
+            return false;
+        }
+
+        _floatReadAccess ??= new TextureReadAccess();
+        return _floatReadAccess.InitiateReadAndConvert(gpuTexture, request =>
+                                                                   {
+                                                                       var saved = TryWriteExr(request, filepath, opaque, logErrors);
+                                                                       onComplete?.Invoke(saved ? filepath : null);
+                                                                   }, filepath);
+    }
+
+    private static bool TryWriteExr(TextureReadAccess.ReadRequestItem request, string filepath, bool opaque, bool logErrors)
+    {
+        try
+        {
+            if (request.CpuAccessTexture.IsDisposed || request.DataPointer == IntPtr.Zero)
+            {
+                if (logErrors)
+                    Log.Warning("EXR export: texture readback failed for " + filepath);
+
+                return false;
+            }
+
+            var description = request.CpuAccessTexture.Description;
+            var width = description.Width;
+            var height = description.Height;
+            var isHalf = description.Format == Format.R16G16B16A16_Float;
+
+            var valuesPerRow = width * 4;
+            var rgba = new float[valuesPerRow * height];
+            var halfRow = isHalf ? new short[valuesPerRow] : null;
+
+            // Rows are copied one by one because the row pitch can include padding.
+            for (var y = 0; y < height; y++)
+            {
+                var source = request.DataPointer + y * request.RowPitch;
+                var target = y * valuesPerRow;
+
+                if (halfRow == null)
+                {
+                    System.Runtime.InteropServices.Marshal.Copy(source, rgba, target, valuesPerRow);
+                    continue;
+                }
+
+                System.Runtime.InteropServices.Marshal.Copy(source, halfRow, 0, valuesPerRow);
+                for (var x = 0; x < valuesPerRow; x++)
+                {
+                    rgba[target + x] = (float)BitConverter.Int16BitsToHalf(halfRow[x]);
+                }
+            }
+
+            if (opaque)
+            {
+                for (var i = 3; i < rgba.Length; i += 4)
+                {
+                    rgba[i] = 1f;
+                }
+            }
+
+            // FP16 sources are stored as half, which is lossless for them and gives smaller files.
+            var result = TinyEXR.Exr.SaveEXR(rgba, width, height, 4, isHalf, filepath);
+            if (result != TinyEXR.ResultCode.Success)
+            {
+                if (logErrors)
+                    Log.Warning($"Failed to export EXR ({result}): {filepath}");
+
+                return false;
+            }
+
+            LastFilename = filepath;
+            return true;
+        }
+        catch (Exception e)
+        {
+            if (logErrors)
+                Log.Warning("Failed to export EXR: " + e.Message);
+
+            return false;
+        }
+    }
+
     private static bool TryWriteFile(TextureBgraReadAccess.ReadRequestItem request, string filepath, FileFormats format, bool opaque, bool logErrors)
     {
         var immediateContext = ResourceManager.Device.ImmediateContext;
